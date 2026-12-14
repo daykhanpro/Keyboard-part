@@ -29,19 +29,22 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val Bg = Color(0xFF1C1210)
-private val Panel = Color(0xFF271C19)
-private val Accent = Color(0xFFEC9468)
-private val Peach = Color(0xFFFFB693)
-private val Title = Color(0xFFF5DED6)
-private val Sub = Color(0xFFD8C2BA)
-private val Dark = Color(0xFF5A2305)
+internal val Bg = Color(0xFF1C1210)
+internal val Panel = Color(0xFF271C19)
+internal val Accent = Color(0xFFEC9468)
+internal val Peach = Color(0xFFFFB693)
+internal val Title = Color(0xFFF5DED6)
+internal val Sub = Color(0xFFD8C2BA)
+internal val Dark = Color(0xFF5A2305)
+internal val HeaderBg = Color(0xFF261B18)
 
 class MainActivity : ComponentActivity() {
     private var enabled by mutableStateOf(false)
+    private var showSettings by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showSettings = intent.getBooleanExtra("settings", false)
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         setContent {
@@ -50,6 +53,12 @@ class MainActivity : ComponentActivity() {
                 onSurface = Title, onSurfaceVariant = Sub, outline = Color(0xFFA08C85)
             )) { Screen() }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("settings", false)) showSettings = true
     }
 
     override fun onResume() { super.onResume(); check() }
@@ -63,21 +72,33 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Screen() {
         val prefs = remember { getSharedPreferences("k", MODE_PRIVATE) }
-        var haptic by remember { mutableStateOf(prefs.getBoolean("haptic", true)) }
-        var sound by remember { mutableStateOf(prefs.getBoolean("sound", false)) }
-        var themes by remember { mutableStateOf(false) }
         var text by remember { mutableStateOf("") }
         val focus = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         val scope = rememberCoroutineScope()
+        val enable: () -> Unit = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+        val choose: () -> Unit = {
+            // ilki klawiaturany ýapýarys, sanawa ýer köp galsyn
+            keyboard?.hide()
+            focus.clearFocus()
+            scope.launch {
+                delay(400)
+                getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+            }
+        }
+
+        if (showSettings) {
+            SettingsScreen(prefs, enabled, enable, choose) { showSettings = false }
+            return
+        }
 
         Column(Modifier.fillMaxSize().background(Bg).imePadding()) {
-            Row(Modifier.fillMaxWidth().background(Color(0xFF261B18)).statusBarsPadding()
+            Row(Modifier.fillMaxWidth().background(HeaderBg).statusBarsPadding()
                 .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Keyboard, null, tint = Accent, modifier = Modifier.size(28.dp))
                 Spacer(Modifier.width(12.dp))
                 Text("TKM Keyboard", color = Title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                IconButton({ themes = true }) { Icon(Icons.Outlined.Settings, "Sazlamalar", tint = Title) }
+                IconButton({ showSettings = true }) { Icon(Icons.Outlined.Settings, "Sazlamalar", tint = Title) }
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -95,32 +116,14 @@ class MainActivity : ComponentActivity() {
                 }
                 Box1 {
                     Item(Icons.Outlined.ToggleOn, "1. Klawiaturany işjeňleşdir", "Ulgam sazlamalarynda klawiaturany açyň") {
-                        Button({ startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
+                        Button(enable,
                             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Dark)) {
                             Text(if (enabled) "Işjeň ✓" else "Işjeňleşdir")
                         }
                     }
                 }
                 Box1 {
-                    Item(Icons.Outlined.Keyboard, "2. Klawiaturany saýla", "TKM klawiaturasyny esasy edip belläň", {
-                        // ilki klawiaturany ýapýarys, sanawa ýer köp galsyn
-                        keyboard?.hide()
-                        focus.clearFocus()
-                        scope.launch {
-                            delay(400)
-                            getSystemService(InputMethodManager::class.java).showInputMethodPicker()
-                        }
-                    }) { Arrow() }
-                }
-                Box1 {
-                    Head("Sazlamalar")
-                    Item(Icons.Outlined.Vibration, "Titreme (haptik)", "Düwmä basylanda titreme") {
-                        Switch(haptic, { haptic = it; prefs.edit().putBoolean("haptic", it).apply() })
-                    }
-                    Item(Icons.AutoMirrored.Outlined.VolumeUp, "Düwme sesi", "Düwmä basylanda ses çyksyn") {
-                        Switch(sound, { sound = it; prefs.edit().putBoolean("sound", it).apply() })
-                    }
-                    Item(Icons.Outlined.Palette, "Klawiatura temalary", null, { themes = true }) { Arrow() }
+                    Item(Icons.Outlined.Keyboard, "2. Klawiaturany saýla", "TKM klawiaturasyny esasy edip belläň", choose) { Arrow() }
                 }
                 Box1 {
                     Head("3. Şu ýerde synap gör")
@@ -134,26 +137,6 @@ class MainActivity : ComponentActivity() {
                 Text("TKM Keyboard • Versiýa 1.0", color = Sub, fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(8.dp))
             }
-        }
-
-        if (themes) {
-            var selected by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
-            AlertDialog(
-                onDismissRequest = { themes = false },
-                confirmButton = { TextButton({ themes = false }) { Text("Ýap") } },
-                title = { Text("Klawiatura temalary") },
-                text = {
-                    Column {
-                        listOf("Goňur", "Gök", "Gara").forEachIndexed { i, name ->
-                            Row(Modifier.fillMaxWidth().clickable { selected = i; prefs.edit().putInt("theme", i).apply() }.padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected == i, null)
-                                Spacer(Modifier.width(12.dp))
-                                Text(name)
-                            }
-                        }
-                    }
-                })
         }
     }
 
