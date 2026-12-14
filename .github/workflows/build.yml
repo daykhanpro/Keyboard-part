@@ -11,4 +11,4 @@ jobs:
         with: { gradle-version: "8.13" }
       - run: gradle assembleRelease
       - uses: actions/upload-artifact@v4
-        with: { name: PartsezKeyboard, path: build/outputs/apk/release/*.apk }
+        with: { name: TKMKeyboard, path: build/outputs/apk/release/*.apk }
