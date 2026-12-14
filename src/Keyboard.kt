@@ -274,12 +274,12 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                     }) {
                         if (pg == 0) {
                             Crossfade(targetState = shift, animationSpec = tween(160), label = "sh") { Icon(SHIFT, p.text, it) }
-                            AnimatedVisibility(
-                                visible = caps,
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp),
-                                enter = fadeIn(tween(160)) + scaleIn(tween(200), 0.3f),
-                                exit = fadeOut(tween(120)) + scaleOut(tween(120), 0.3f)
-                            ) { Box(Modifier.size(14.dp, 3.dp).background(p.text)) }
+                            val capA by animateFloatAsState(if (caps) 1f else 0f, tween(180), label = "capsBar")
+                            Box(
+                                Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp).size(14.dp, 3.dp)
+                                    .graphicsLayer { alpha = capA; scaleX = capA; scaleY = capA }
+                                    .background(p.text)
+                            )
                         }
                         else Text(if (pg == 1) "=\\<" else "?123", color = p.text, fontSize = 16.sp)
                     }
