@@ -30,6 +30,13 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.translate
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -111,11 +118,65 @@ private val variants = mapOf(
     'u' to "üũúùûūů", 'y' to "ýÿ", 'z' to "žźż", 'е' to "ё", 'ь' to "ъ"
 )
 
-private class Palette(val bg: Color, val key: Color, val special: Color, val text: Color)
-private val themes = listOf(
+internal class Palette(
+    val bg: Color, val key: Color, val special: Color, val text: Color,
+    val milli: Boolean = false,
+    val edge: Color = Color.White.copy(alpha = 0.22f)
+)
+
+internal val themeNames = listOf("Goňur", "Gök", "Gara", "Milli")
+
+// Milli tema: halyçylyk gülleri ýuka we ýalpyldawuk däl, diňe boş ýerlerde görünýär;
+// düwmeleriň ýüzi tekiz galýar, şonuň üçin ýazuw hemişe aýdyň okalýar
+internal fun Modifier.milliBackground(): Modifier = drawWithCache {
+    val gold = Color(0xFFD4AF5A)
+    val u = 40.dp.toPx()
+    val c = u / 2f
+    val r = u * 0.40f
+    val gul = Path().apply {
+        for (k in 0..1) {
+            for (i in 0 until 4) {
+                val a = (45.0 + k * 45.0 + i * 90.0) * PI / 180.0
+                val x = c + (r * cos(a)).toFloat()
+                val y = c + (r * sin(a)).toFloat()
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+        }
+        val ri = u * 0.16f
+        moveTo(c, c - ri); lineTo(c + ri, c); lineTo(c, c + ri); lineTo(c - ri, c); close()
+    }
+    val d = 2.5.dp.toPx()
+    val dia = Path().apply {
+        moveTo(0f, -d); lineTo(d, 0f); lineTo(0f, d); lineTo(-d, 0f); close()
+    }
+    val thin = Stroke(1.dp.toPx())
+    onDrawBehind {
+        val cols = ceil(size.width / u).toInt() + 1
+        val rows = ceil(size.height / u).toInt() + 1
+        for (ry in 0 until rows) {
+            val ox = if (ry % 2 == 1) u / 2f else 0f
+            for (cx in 0 until cols) {
+                translate(cx * u - ox, ry * u) { drawPath(gul, gold.copy(alpha = 0.09f), style = thin) }
+            }
+        }
+        // ýokarda ýuka altyn çäk we kiçijik romblar
+        drawRect(gold.copy(alpha = 0.5f), Offset.Zero, Size(size.width, 1.dp.toPx()))
+        var x = d * 2f
+        while (x < size.width) {
+            translate(x, 5.dp.toPx()) { drawPath(dia, gold.copy(alpha = 0.4f)) }
+            x += d * 5f
+        }
+    }
+}
+
+internal val themes = listOf(
     Palette(Color(0xFF271E1A), Color(0xFF433634), Color(0xFF5C4037), Color(0xFFF3DED8)),
     Palette(Color(0xFF151C26), Color(0xFF2B3544), Color(0xFF344A66), Color(0xFFDCE6F5)),
-    Palette(Color(0xFF000000), Color(0xFF222222), Color(0xFF383838), Color(0xFFFFFFFF))
+    Palette(Color(0xFF000000), Color(0xFF222222), Color(0xFF383838), Color(0xFFFFFFFF)),
+    // 4-nji: Milli (gyzyl halyň reňkleri, krem ýazuw, inçe altyn gyra)
+    Palette(Color(0xFF2B0E0F), Color(0xFF4A1B1C), Color(0xFF6A2A20), Color(0xFFF8E9C9),
+        milli = true, edge = Color(0x80D4AF5A))
 )
 
 private const val GRID = "M3,3h7v7H3z M14,3h7v7h-7z M3,14h7v7H3z M14,14h7v7h-7z"
@@ -221,7 +282,9 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         val round = RoundedCornerShape(7.dp)
 
         Box {
-        Column(Modifier.fillMaxWidth().background(p.bg).navigationBarsPadding().padding(horizontal = 2.dp)) {
+        Column(Modifier.fillMaxWidth().background(p.bg)
+            .then(if (tp.milli) Modifier.milliBackground() else Modifier)
+            .navigationBarsPadding().padding(horizontal = 2.dp)) {
             AnimatedContent(
                 targetState = emoji,
                 transitionSpec = {
@@ -237,7 +300,8 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                 Tool(STICKER, p.text) { emoji = !emoji }
                 Tool(CLIP, p.text) { paste() }
                 Tool(GEAR, p.text) {
-                    startActivity(Intent(this@Keyboard, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    startActivity(Intent(this@Keyboard, MainActivity::class.java).putExtra("settings", true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 }
                 Tool(PAINT, p.text) {
                     theme = (theme + 1) % themes.size
@@ -653,7 +717,7 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                         )
                     }
                 }
-                .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
+                .border(1.dp, themes[themeState.intValue].edge, shape),
             Alignment.Center,
             content = content
         )
