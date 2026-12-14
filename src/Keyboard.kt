@@ -1,6 +1,9 @@
 package com.partsez.keyboard
 
 import android.content.ClipboardManager
+import android.media.AudioManager
+import android.os.Build
+import kotlin.math.abs
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.view.ContextThemeWrapper
@@ -10,7 +13,24 @@ import androidx.emoji2.emojipicker.EmojiPickerView
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -76,6 +96,12 @@ private val kaomoji = listOf(
     listOf(":-)", ":-(", ";-)", ":-D"), listOf(":-P", ":-O", ":'(", "<3"),
     listOf("^_^", "-_-", "T_T", "o_O"), listOf("(^o^)", "(>_<)", "(*^^*)", "¯\\_(ツ)_/¯")
 )
+
+private val H_KEY = HapticFeedbackConstants.KEYBOARD_TAP
+private val H_SPECIAL = HapticFeedbackConstants.CONTEXT_CLICK
+private val H_TICK = HapticFeedbackConstants.CLOCK_TICK
+private val H_LONG = HapticFeedbackConstants.LONG_PRESS
+private val H_OK = if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP
 
 private class Preview(val text: String, val x: Float, val top: Float)
 private class Alt(val items: List<String>, val sel: Int, val cols: Int, val x: Float, val top: Float)
@@ -147,6 +173,19 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         super.onDestroy()
     }
 
+    private val prefs by lazy { getSharedPreferences("k", MODE_PRIVATE) }
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+
+    // titreme we ses: sazlamalardan acyk/yapyk edilyar
+    private fun feel(view: View, h: Int, fx: Int = -1) {
+        if (prefs.getBoolean("haptic", true)) view.performHapticFeedback(h)
+        if (fx >= 0 && prefs.getBoolean("sound", false)) audio?.playSoundEffect(fx, -1f)
+    }
+
+    private fun moveCursor(d: Int) {
+        sendDownUpKeyEvents(if (d > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
+    }
+
     private fun type(s: String) {
         currentInputConnection?.commitText(s, 1)
     }
@@ -158,7 +197,7 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
 
     @Composable
     private fun Board() {
-        val prefs = remember { getSharedPreferences("k", MODE_PRIVATE) }
+        val view = LocalView.current
         var theme by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
         var lang by remember { mutableIntStateOf(0) }
         var shift by remember { mutableStateOf(false) }
@@ -169,15 +208,26 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         var popup by remember { mutableStateOf<Alt?>(null) }
         var preview by remember { mutableStateOf<Preview?>(null) }
         LaunchedEffect(page, emoji, lang) { preview = null }
-        val p = themes[theme]
-        val rows = when (page) { 1 -> symbols; 2 -> symbols2; else -> langs[lang].rows }
-        val n = rows[0].length
+        val tp = themes[theme]
+        val cBg by animateColorAsState(tp.bg, tween(350), label = "tBg")
+        val cKey by animateColorAsState(tp.key, tween(350), label = "tKey")
+        val cSpecial by animateColorAsState(tp.special, tween(350), label = "tSpecial")
+        val cText by animateColorAsState(tp.text, tween(350), label = "tText")
+        val p = Palette(cBg, cKey, cSpecial, cText)
         val round = RoundedCornerShape(7.dp)
 
         Box {
         Column(Modifier.fillMaxWidth().background(p.bg).navigationBarsPadding().padding(horizontal = 2.dp)) {
-            if (emoji) EmojiPanel(p) { emoji = false }
-            else {
+            AnimatedContent(
+                targetState = emoji,
+                transitionSpec = {
+                    (slideInVertically(tween(280)) { it / 4 } + fadeIn(tween(240))) togetherWith
+                        (slideOutVertically(tween(200)) { it / 6 } + fadeOut(tween(160)))
+                },
+                label = "emoji"
+            ) { em ->
+            if (em) Column { EmojiPanel(p) { emoji = false } }
+            else Column {
             Row(Modifier.fillMaxWidth().height(48.dp), Arrangement.SpaceAround, Alignment.CenterVertically) {
                 Tool(GRID, p.text) { page = if (page == 0) 1 else 0; emoji = false }
                 Tool(STICKER, p.text) { emoji = !emoji }
@@ -191,33 +241,52 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                 }
             }
 
-            if (page == 3) listOf("123-+", "456/=", "789*").forEachIndexed { i, row ->
+            AnimatedContent(
+                targetState = page,
+                modifier = Modifier.fillMaxWidth(),
+                transitionSpec = {
+                    val d = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(260)) { it * d / 5 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(220)) { -it * d / 5 } + fadeOut(tween(140)))
+                },
+                label = "page"
+            ) { pg ->
+            Column {
+            if (pg == 3) listOf("123-+", "456/=", "789*").forEachIndexed { i, row ->
                 Row {
                     row.forEach { c -> Key(1f, p.key, round, onTap = { type("$c") }) { Text("$c", color = p.text, fontSize = 23.sp) } }
                     if (i == 2) Key(1f, p.special, round, repeat = true, onTap = { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }) { Icon(DEL, p.text) }
                 }
-            } else rows.forEachIndexed { i, row ->
+            } else {
+            val rows = when (pg) { 1 -> symbols; 2 -> symbols2; else -> langs[lang].rows }
+            val n = rows[0].length
+            rows.forEachIndexed { i, row ->
                 val side = maxOf((n - row.length) / 2f, if (i == 2) 1f else 0f)
                 Row {
-                    if (i == 2) Key(side, p.special, round, onTap = {
+                    if (i == 2) Key(side, p.special, round, haptic = H_SPECIAL, onTap = {
                         if (page == 0) {
                             val now = System.currentTimeMillis()
                             if (caps) { caps = false; shift = false }
-                            else if (now - lastShift < 400) { caps = true; shift = true }
+                            else if (now - lastShift < 400) { caps = true; shift = true; feel(view, H_LONG) }
                             else shift = !shift
                             lastShift = now
                         } else page = 3 - page
                     }) {
-                        if (page == 0) {
-                            Icon(SHIFT, p.text, shift)
-                            if (caps) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp).size(14.dp, 3.dp).background(p.text))
+                        if (pg == 0) {
+                            Crossfade(targetState = shift, animationSpec = tween(160), label = "sh") { Icon(SHIFT, p.text, it) }
+                            AnimatedVisibility(
+                                visible = caps,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp),
+                                enter = fadeIn(tween(160)) + scaleIn(tween(200), 0.3f),
+                                exit = fadeOut(tween(120)) + scaleOut(tween(120), 0.3f)
+                            ) { Box(Modifier.size(14.dp, 3.dp).background(p.text)) }
                         }
-                        else Text(if (page == 1) "=\\<" else "?123", color = p.text, fontSize = 16.sp)
+                        else Text(if (pg == 1) "=\\<" else "?123", color = p.text, fontSize = 16.sp)
                     }
                     else if (side > 0f) Spacer(Modifier.weight(side))
                     row.forEachIndexed { x, c ->
-                        val s = if (shift && page == 0) c.uppercase() else "$c"
-                        val digit = if (i == 0 && page == 0 && x < 10) "${(x + 1) % 10}" else null
+                        val s = if (shift && pg == 0) c.uppercase() else "$c"
+                        val digit = if (i == 0 && pg == 0 && x < 10) "${(x + 1) % 10}" else null
                         var extra = variants[c].orEmpty().map { if (shift) it.uppercase() else "$it" }
                         if (digit != null) extra = if (c in "euioy") extra + digit else listOf(digit) + extra
                         Key(
@@ -231,18 +300,29 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                             onTap = { type(s); shift = caps }
                         ) {
                             if (digit != null) Text(digit, Modifier.align(Alignment.TopEnd).padding(end = 3.dp), p.text, fontSize = 10.sp)
-                            Text(s, color = p.text, fontSize = 23.sp)
+                            AnimatedContent(
+                                targetState = s,
+                                transitionSpec = {
+                                    (fadeIn(tween(140)) + scaleIn(tween(140), 0.75f)) togetherWith
+                                        (fadeOut(tween(90)) + scaleOut(tween(90), 1.15f))
+                                },
+                                contentAlignment = Alignment.Center,
+                                label = "ch"
+                            ) { t -> Text(t, color = p.text, fontSize = 23.sp) }
                         }
                     }
                     if (i == 2) Key(side, p.special, round, repeat = true, onTap = { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }) { Icon(DEL, p.text) }
                     else if (side > 0f) Spacer(Modifier.weight(side))
                 }
             }
+            }
+            }
+            }
 
             Row {
-                val letters = page == 0 && !emoji
-                Key(1.6f, p.special, CircleShape, onTap = { page = if (letters) 1 else 0; emoji = false }) {
-                    Text(if (letters) "?123" else "ABC", color = p.text, fontSize = 16.sp)
+                val letters = page == 0 && !em
+                Key(1.6f, p.special, CircleShape, haptic = H_SPECIAL, onTap = { page = if (letters) 1 else 0; emoji = false }) {
+                    Crossfade(targetState = letters, animationSpec = tween(150), label = "abc") { l -> Text(if (l) "?123" else "ABC", color = p.text, fontSize = 16.sp) }
                 }
                 val left = if (page == 2) "<" else ","
                 Key(1f, p.special, round, long = if (letters) { { emoji = true } } else null, onTap = { type(left) }) {
@@ -255,7 +335,7 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                     }
                     Text(left, Modifier.align(if (letters) Alignment.BottomCenter else Alignment.Center), p.text, fontSize = 20.sp)
                 }
-                Key(1f, p.key, round, onTap = {
+                Key(1f, p.key, round, haptic = H_SPECIAL, onTap = {
                     emoji = false
                     when {
                         letters -> lang = (lang + 1) % langs.size
@@ -263,22 +343,33 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                         else -> page = 3
                     }
                 }) {
-                    if (letters) Icon(GLOBE, p.text)
-                    else Text(if (page == 3) "?123" else "12\n34", color = p.text, fontSize = 12.sp, lineHeight = 13.sp)
+                    Crossfade(targetState = letters, animationSpec = tween(150), label = "globe") { l ->
+                        if (l) Icon(GLOBE, p.text)
+                        else Text(if (page == 3) "?123" else "12\n34", color = p.text, fontSize = 12.sp, lineHeight = 13.sp)
+                    }
                 }
                 val space = if (page == 3) "0" else " "
-                Key(4.2f, p.key, round, onTap = { type(space) }) {
-                    Text(if (page == 3) "0" else langs[lang].name, color = p.text, fontSize = if (page == 3) 23.sp else 14.sp)
+                Key(4.2f, p.key, round, swipe = if (page == 3) null else ({ d: Int -> moveCursor(d) }), sound = AudioManager.FX_KEYPRESS_SPACEBAR, onTap = { type(space) }) {
+                    AnimatedContent(
+                        targetState = if (page == 3) "0" else langs[lang].name,
+                        transitionSpec = {
+                            (slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(200))) togetherWith
+                                (slideOutVertically(tween(150)) { -it / 2 } + fadeOut(tween(120)))
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "lang"
+                    ) { t -> Text(t, color = p.text, fontSize = if (t == "0") 23.sp else 14.sp) }
                 }
                 val right = if (page == 2) ">" else "."
                 Key(1f, p.special, round, onTap = { type(right) }) { Text(right, color = p.text, fontSize = 23.sp) }
-                Key(1.6f, p.special, CircleShape, onTap = { sendKeyChar('\n') }) { Icon(ENTER, p.text) }
+                Key(1.6f, p.special, CircleShape, haptic = H_OK, sound = AudioManager.FX_KEYPRESS_RETURN, onTap = { sendKeyChar('\n') }) { Icon(ENTER, p.text) }
+            }
             }
             }
             Spacer(Modifier.height(6.dp))
         }
         popup?.let { Variants(it, p) }
-        preview?.let { PreviewCard(it, p) }
+        PreviewCard(preview, p)
         }
     }
 
@@ -301,7 +392,7 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
             modifier = height
         )
         Row {
-            Key(1.4f, p.bg, CircleShape, onTap = onAbc) { Text("ABC", color = p.text, fontSize = 16.sp) }
+            Key(1.4f, p.bg, CircleShape, haptic = H_SPECIAL, onTap = onAbc) { Text("ABC", color = p.text, fontSize = 16.sp) }
             Key(1.6f, if (faces) p.key else p.special, CircleShape, onTap = { faces = false }) { Text("☺", color = p.text, fontSize = 22.sp) }
             Key(1.6f, if (faces) p.special else p.key, CircleShape, onTap = { faces = true }) { Text(":-)", color = p.text, fontSize = 16.sp) }
             Key(1.4f, p.bg, CircleShape, repeat = true, onTap = { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }) { Icon(DEL, p.text) }
@@ -339,21 +430,34 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     @Composable
-    private fun BoxScope.PreviewCard(a: Preview, p: Palette) {
+    private fun BoxScope.PreviewCard(cur: Preview?, p: Palette) {
+        val holder = remember { arrayOfNulls<Preview>(1) }
+        if (cur != null) holder[0] = cur
+        val a = holder[0] ?: return
         val w = 52.dp
         val h = 46.dp
         val shape = RoundedCornerShape(18.dp)
         val screen = LocalView.current.width
-        Box(
-            Modifier.offset {
+        AnimatedVisibility(
+            visible = cur != null,
+            modifier = Modifier.offset {
                 IntOffset(
                     (a.x - w.toPx() / 2).roundToInt().coerceIn(0, maxOf(0, screen - w.roundToPx())),
                     (a.top - h.toPx() - 2.dp.toPx()).roundToInt().coerceAtLeast(0)
                 )
-            }.size(w, h).shadow(8.dp, shape).clip(shape).background(p.special)
-                .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
-            Alignment.Center
-        ) { Text(a.text, color = p.text, fontSize = 26.sp) }
+            },
+            enter = scaleIn(
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+                0.55f, TransformOrigin(0.5f, 1f)
+            ) + fadeIn(tween(70)),
+            exit = scaleOut(tween(150), 0.8f, TransformOrigin(0.5f, 1f)) + fadeOut(tween(150))
+        ) {
+            Box(
+                Modifier.size(w, h).shadow(8.dp, shape).clip(shape).background(p.special)
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
+                Alignment.Center
+            ) { Text(a.text, color = p.text, fontSize = 26.sp) }
+        }
     }
 
     @Composable
@@ -374,6 +478,9 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         onPreviewEnd: (Preview) -> Unit = {},
         onAlt: (Alt?) -> Unit = {},
         onPick: (String) -> Unit = {},
+        swipe: ((Int) -> Unit)? = null,
+        haptic: Int = H_KEY,
+        sound: Int = AudioManager.FX_KEYPRESS_STANDARD,
         onTap: () -> Unit,
         content: @Composable BoxScope.() -> Unit
     ) {
@@ -387,19 +494,37 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         val pvText by rememberUpdatedState(preview)
         val pvShow by rememberUpdatedState(onPreview)
         val pvEnd by rememberUpdatedState(onPreviewEnd)
+        val swp by rememberUpdatedState(swipe)
         var center by remember { mutableFloatStateOf(0f) }
         var top by remember { mutableFloatStateOf(0f) }
         var pressed by remember { mutableStateOf(false) }
-        // basylanda duwme ýumşak ýagtylaýar we azajyk kiçelýär, goýberilende ýuwaş gaýdýar
-        val bg by animateColorAsState(
-            if (pressed) lerp(color, Color.White, 0.22f) else color,
-            tween(if (pressed) 30 else 220), label = "keyColor"
-        )
+        // basylanda duwme yagtylyar, gradient bilen uytgeyar, azajyk kicelyar, goyberilende yuwas gaydyar
+        val amt = animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 40 else 260), label = "keyAmt")
         val sc by animateFloatAsState(
             if (pressed) 0.93f else 1f,
             spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
             label = "keyScale"
         )
+        // ripple: basylan nokatdan yayrayan tolkun
+        val rr = remember { Animatable(0f) }
+        val ra = remember { Animatable(0f) }
+        var origin by remember { mutableStateOf(Offset.Zero) }
+        val fade = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+        fun rippleStart(at: Offset) {
+            fade[0]?.cancel()
+            origin = at
+            scope.launch {
+                rr.snapTo(0f); ra.snapTo(1f)
+                rr.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+            }
+        }
+        fun rippleEnd() {
+            fade[0]?.cancel()
+            fade[0] = scope.launch { delay(60); ra.animateTo(0f, tween(300)) }
+        }
+        fun downFeel() {
+            if (repeat) feel(view, H_SPECIAL, AudioManager.FX_KEYPRESS_DELETE) else feel(view, haptic, sound)
+        }
         fun begin(): Preview? = pvText?.let { Preview(it, center, top).also { p -> pvShow(p) } }
         fun end(p: Preview?, wait: Long) {
             if (p == null) return
@@ -412,8 +537,9 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         pressed = true
+                        rippleStart(down.position)
                         val pv = begin()
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        downFeel()
                         try {
                             val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() != null }
                             if (up == true) { tap(); end(pv, 90) }
@@ -425,14 +551,16 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                                 val items = if (first == 0 && center > view.width / 2) alts.chunked(cols).flatMap { it.reversed() } else alts
                                 val start = items.indexOf(alts[first])
                                 var sel = start
+                                var lastSel = start
                                 show(Alt(items, sel, cols, center, top))
-                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                feel(view, H_LONG)
                                 while (true) {
                                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                                     val move = change.position - down.position
                                     val col = (start % cols + (move.x / 32.dp.toPx()).roundToInt()).coerceIn(0, cols - 1)
                                     val row = (start / cols + (move.y / 40.dp.toPx()).roundToInt()).coerceIn(0, (items.size - 1) / cols)
                                     sel = (row * cols + col).coerceAtMost(items.lastIndex)
+                                    if (sel != lastSel) { lastSel = sel; feel(view, H_TICK) }
                                     show(Alt(items, sel, cols, center, top))
                                     change.consume()
                                     if (!change.pressed) { pick(items[sel]); break }
@@ -441,35 +569,86 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                             } else end(pv, 0)
                         } finally {
                             pressed = false
+                            rippleEnd()
+                        }
+                    }
+                } else if (swipe != null) Modifier.pointerInput(true) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        pressed = true
+                        rippleStart(down.position)
+                        downFeel()
+                        var moved = false
+                        var acc = 0f
+                        val step = 12.dp.toPx()
+                        try {
+                            while (true) {
+                                val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) { if (!moved) tap(); break }
+                                if (!moved && abs(ch.position.x - down.position.x) > viewConfiguration.touchSlop) moved = true
+                                if (moved) {
+                                    acc += ch.position.x - ch.previousPosition.x
+                                    while (acc >= step) { swp?.invoke(1); acc -= step; feel(view, H_TICK) }
+                                    while (acc <= -step) { swp?.invoke(-1); acc += step; feel(view, H_TICK) }
+                                    ch.consume()
+                                }
+                            }
+                        } finally {
+                            pressed = false
+                            rippleEnd()
                         }
                     }
                 } else Modifier.pointerInput(repeat, hasLong) {
                     detectTapGestures(
-                        onPress = {
+                        onPress = { at ->
                             pressed = true
+                            rippleStart(at)
                             val pv = begin()
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            downFeel()
                             var job: kotlinx.coroutines.Job? = null
                             if (!hasLong) {
                                 tap()
                                 job = if (repeat) scope.launch {
-                                    delay(400)
-                                    while (true) { tap(); delay(50) }
+                                    delay(380)
+                                    var wait = 120L
+                                    var n = 0
+                                    while (true) {
+                                        tap()
+                                        n++
+                                        if (wait >= 50L || n % 3 == 0) feel(view, H_TICK, AudioManager.FX_KEYPRESS_DELETE)
+                                        delay(wait)
+                                        if (n % 3 == 0 && wait > 28L) wait = maxOf(28L, (wait * 0.82f).toLong())
+                                    }
                                 } else null
                             }
                             tryAwaitRelease()
                             job?.cancel()
                             pressed = false
+                            rippleEnd()
                             end(pv, 90)
                         },
                         onTap = if (hasLong) { _ -> tap() } else null,
                         onLongPress = if (hasLong) { _ -> hold?.invoke() } else null
                     )
                 })
-                // padding pointerInput-den son: duwmeleriň arasyndaky bosluga basylsa-da yazyar
+                // padding pointerInput-den son: duwmelerin arasyndaky bosluga basylsa-da yazyar
                 .padding(horizontal = 2.dp, vertical = 5.dp)
                 .graphicsLayer { scaleX = sc; scaleY = sc }
-                .clip(shape).background(bg)
+                .clip(shape)
+                .drawBehind {
+                    val a = amt.value
+                    val topC = lerp(color, Color.White, 0.05f + 0.25f * a)
+                    val botC = lerp(lerp(color, Color.Black, 0.08f), lerp(color, Color.White, 0.12f), a)
+                    drawRect(Brush.verticalGradient(listOf(topC, botC)))
+                    if (ra.value > 0.01f) {
+                        val c = Offset(origin.x - 2.dp.toPx(), origin.y - 5.dp.toPx())
+                        drawCircle(
+                            Color.White.copy(alpha = 0.26f * ra.value * (1f - 0.6f * rr.value)),
+                            radius = rr.value * size.maxDimension,
+                            center = c
+                        )
+                    }
+                }
                 .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
             Alignment.Center,
             content = content
