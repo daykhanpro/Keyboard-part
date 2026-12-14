@@ -1,4 +1,4 @@
-package com.partsez.keyboard
+package com.keyboard.tkm
 
 import android.content.ClipboardManager
 import android.media.AudioManager
@@ -158,8 +158,12 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         return ComposeView(this).apply { setContent { Board() } }
     }
 
+    // app-da saýlanan tema klawiatura açylanda täzelenýär
+    private val themeState = mutableIntStateOf(0)
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        themeState.intValue = prefs.getInt("theme", 0)
         registry.currentState = Lifecycle.State.RESUMED
     }
 
@@ -198,7 +202,7 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
     @Composable
     private fun Board() {
         val view = LocalView.current
-        var theme by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
+        var theme by themeState
         var lang by remember { mutableIntStateOf(0) }
         var shift by remember { mutableStateOf(false) }
         var caps by remember { mutableStateOf(false) }
