@@ -10,6 +10,14 @@ import androidx.emoji2.emojipicker.EmojiPickerView
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,6 +77,7 @@ private val kaomoji = listOf(
     listOf("^_^", "-_-", "T_T", "o_O"), listOf("(^o^)", "(>_<)", "(*^^*)", "¯\\_(ツ)_/¯")
 )
 
+private class Preview(val text: String, val x: Float, val top: Float)
 private class Alt(val items: List<String>, val sel: Int, val cols: Int, val x: Float, val top: Float)
 private val variants = mapOf(
     'a' to "äáàâãåā", 'c' to "çćč", 'd' to "ďđ", 'e' to "äéèêëēě", 'g' to "ğ", 'i' to "íìîïīı",
@@ -153,9 +162,13 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         var theme by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
         var lang by remember { mutableIntStateOf(0) }
         var shift by remember { mutableStateOf(false) }
+        var caps by remember { mutableStateOf(false) }
+        var lastShift by remember { mutableLongStateOf(0L) }
         var page by remember { mutableIntStateOf(0) } // 0 harplar, 1 ?123, 2 =\<, 3 1234
         var emoji by remember { mutableStateOf(false) }
         var popup by remember { mutableStateOf<Alt?>(null) }
+        var preview by remember { mutableStateOf<Preview?>(null) }
+        LaunchedEffect(page, emoji, lang) { preview = null }
         val p = themes[theme]
         val rows = when (page) { 1 -> symbols; 2 -> symbols2; else -> langs[lang].rows }
         val n = rows[0].length
@@ -186,8 +199,19 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
             } else rows.forEachIndexed { i, row ->
                 val side = maxOf((n - row.length) / 2f, if (i == 2) 1f else 0f)
                 Row {
-                    if (i == 2) Key(side, p.special, round, onTap = { if (page == 0) shift = !shift else page = 3 - page }) {
-                        if (page == 0) Icon(SHIFT, p.text, shift)
+                    if (i == 2) Key(side, p.special, round, onTap = {
+                        if (page == 0) {
+                            val now = System.currentTimeMillis()
+                            if (caps) { caps = false; shift = false }
+                            else if (now - lastShift < 400) { caps = true; shift = true }
+                            else shift = !shift
+                            lastShift = now
+                        } else page = 3 - page
+                    }) {
+                        if (page == 0) {
+                            Icon(SHIFT, p.text, shift)
+                            if (caps) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp).size(14.dp, 3.dp).background(p.text))
+                        }
                         else Text(if (page == 1) "=\\<" else "?123", color = p.text, fontSize = 16.sp)
                     }
                     else if (side > 0f) Spacer(Modifier.weight(side))
@@ -199,9 +223,12 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                         Key(
                             1f, p.key, round,
                             alts = extra.ifEmpty { null },
+                            preview = s,
+                            onPreview = { preview = it },
+                            onPreviewEnd = { if (preview === it) preview = null },
                             onAlt = { popup = it },
-                            onPick = { type(it); shift = false },
-                            onTap = { type(s); shift = false }
+                            onPick = { type(it); shift = caps },
+                            onTap = { type(s); shift = caps }
                         ) {
                             if (digit != null) Text(digit, Modifier.align(Alignment.TopEnd).padding(end = 3.dp), p.text, fontSize = 10.sp)
                             Text(s, color = p.text, fontSize = 23.sp)
@@ -251,6 +278,7 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
             Spacer(Modifier.height(6.dp))
         }
         popup?.let { Variants(it, p) }
+        preview?.let { PreviewCard(it, p) }
         }
     }
 
@@ -311,6 +339,24 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     @Composable
+    private fun BoxScope.PreviewCard(a: Preview, p: Palette) {
+        val w = 52.dp
+        val h = 46.dp
+        val shape = RoundedCornerShape(18.dp)
+        val screen = LocalView.current.width
+        Box(
+            Modifier.offset {
+                IntOffset(
+                    (a.x - w.toPx() / 2).roundToInt().coerceIn(0, maxOf(0, screen - w.roundToPx())),
+                    (a.top - h.toPx() - 2.dp.toPx()).roundToInt().coerceAtLeast(0)
+                )
+            }.size(w, h).shadow(8.dp, shape).clip(shape).background(p.special)
+                .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
+            Alignment.Center
+        ) { Text(a.text, color = p.text, fontSize = 26.sp) }
+    }
+
+    @Composable
     private fun Tool(icon: String, color: Color, onClick: () -> Unit) {
         Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick), Alignment.Center) { Icon(icon, color) }
     }
@@ -323,6 +369,9 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         repeat: Boolean = false,
         long: (() -> Unit)? = null,
         alts: List<String>? = null,
+        preview: String? = null,
+        onPreview: (Preview) -> Unit = {},
+        onPreviewEnd: (Preview) -> Unit = {},
         onAlt: (Alt?) -> Unit = {},
         onPick: (String) -> Unit = {},
         onTap: () -> Unit,
@@ -335,60 +384,92 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         val hasLong = long != null
         val pick by rememberUpdatedState(onPick)
         val show by rememberUpdatedState(onAlt)
+        val pvText by rememberUpdatedState(preview)
+        val pvShow by rememberUpdatedState(onPreview)
+        val pvEnd by rememberUpdatedState(onPreviewEnd)
         var center by remember { mutableFloatStateOf(0f) }
         var top by remember { mutableFloatStateOf(0f) }
+        var pressed by remember { mutableStateOf(false) }
+        // basylanda duwme ýumşak ýagtylaýar we azajyk kiçelýär, goýberilende ýuwaş gaýdýar
+        val bg by animateColorAsState(
+            if (pressed) lerp(color, Color.White, 0.22f) else color,
+            tween(if (pressed) 30 else 220), label = "keyColor"
+        )
+        val sc by animateFloatAsState(
+            if (pressed) 0.93f else 1f,
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            label = "keyScale"
+        )
+        fun begin(): Preview? = pvText?.let { Preview(it, center, top).also { p -> pvShow(p) } }
+        fun end(p: Preview?, wait: Long) {
+            if (p == null) return
+            if (wait == 0L) pvEnd(p) else scope.launch { delay(wait); pvEnd(p) }
+        }
         Box(
             Modifier.weight(weight).height(52.dp)
                 .onGloballyPositioned { center = it.positionInRoot().x + it.size.width / 2; top = it.positionInRoot().y }
                 .then(if (alts != null) Modifier.pointerInput(alts) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
+                        pressed = true
+                        val pv = begin()
                         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() != null }
-                        if (up == true) tap()
-                        else if (up == null) {
-                            val cols = if (alts.size <= 3) alts.size else if (alts.size <= 6) 3 else 4
-                            val first = alts.indexOfFirst { it == "ň" || it == "Ň" }.coerceAtLeast(0)
-                            // sag tarapdaky düwmelerde tertip tersine öwrülýär, ekrandan çykmaz ýaly
-                            val items = if (first == 0 && center > view.width / 2) alts.chunked(cols).flatMap { it.reversed() } else alts
-                            val start = items.indexOf(alts[first])
-                            var sel = start
-                            show(Alt(items, sel, cols, center, top))
-                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            while (true) {
-                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                val move = change.position - down.position
-                                val col = (start % cols + (move.x / 32.dp.toPx()).roundToInt()).coerceIn(0, cols - 1)
-                                val row = (start / cols + (move.y / 40.dp.toPx()).roundToInt()).coerceIn(0, (items.size - 1) / cols)
-                                sel = (row * cols + col).coerceAtMost(items.lastIndex)
+                        try {
+                            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() != null }
+                            if (up == true) { tap(); end(pv, 90) }
+                            else if (up == null) {
+                                end(pv, 0)
+                                val cols = if (alts.size <= 3) alts.size else if (alts.size <= 6) 3 else 4
+                                val first = alts.indexOfFirst { it == "\u0148" || it == "\u0147" }.coerceAtLeast(0)
+                                // sag tarapdaky duwmelerde tertip tersine owrulyar, ekrandan cykmaz yaly
+                                val items = if (first == 0 && center > view.width / 2) alts.chunked(cols).flatMap { it.reversed() } else alts
+                                val start = items.indexOf(alts[first])
+                                var sel = start
                                 show(Alt(items, sel, cols, center, top))
-                                change.consume()
-                                if (!change.pressed) { pick(items[sel]); break }
-                            }
-                            show(null)
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                while (true) {
+                                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                    val move = change.position - down.position
+                                    val col = (start % cols + (move.x / 32.dp.toPx()).roundToInt()).coerceIn(0, cols - 1)
+                                    val row = (start / cols + (move.y / 40.dp.toPx()).roundToInt()).coerceIn(0, (items.size - 1) / cols)
+                                    sel = (row * cols + col).coerceAtMost(items.lastIndex)
+                                    show(Alt(items, sel, cols, center, top))
+                                    change.consume()
+                                    if (!change.pressed) { pick(items[sel]); break }
+                                }
+                                show(null)
+                            } else end(pv, 0)
+                        } finally {
+                            pressed = false
                         }
                     }
                 } else Modifier.pointerInput(repeat, hasLong) {
                     detectTapGestures(
                         onPress = {
+                            pressed = true
+                            val pv = begin()
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            var job: kotlinx.coroutines.Job? = null
                             if (!hasLong) {
                                 tap()
-                                val job = if (repeat) scope.launch {
+                                job = if (repeat) scope.launch {
                                     delay(400)
                                     while (true) { tap(); delay(50) }
                                 } else null
-                                tryAwaitRelease()
-                                job?.cancel()
                             }
+                            tryAwaitRelease()
+                            job?.cancel()
+                            pressed = false
+                            end(pv, 90)
                         },
                         onTap = if (hasLong) { _ -> tap() } else null,
                         onLongPress = if (hasLong) { _ -> hold?.invoke() } else null
                     )
                 })
-                // padding pointerInput-den soň: düwmeleriň arasyndaky boşluga basylsa-da ýazýar
+                // padding pointerInput-den son: duwmeleriň arasyndaky bosluga basylsa-da yazyar
                 .padding(horizontal = 2.dp, vertical = 5.dp)
-                .clip(shape).background(color)
+                .graphicsLayer { scaleX = sc; scaleY = sc }
+                .clip(shape).background(bg)
                 .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
             Alignment.Center,
             content = content
