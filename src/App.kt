@@ -11,6 +11,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -36,6 +37,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 var text by remember { mutableStateOf("") }
+                val prefs = remember { getSharedPreferences("k", MODE_PRIVATE) }
+                var haptic by remember { mutableStateOf(prefs.getBoolean("haptic", true)) }
+                var sound by remember { mutableStateOf(prefs.getBoolean("sound", false)) }
                 val focus = LocalFocusManager.current
                 val keyboard = LocalSoftwareKeyboardController.current
                 val scope = rememberCoroutineScope()
@@ -61,6 +65,14 @@ class MainActivity : ComponentActivity() {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("2. Klawiaturany saýla") }
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Text("Titreme (haptik)")
+                            Switch(checked = haptic, onCheckedChange = { haptic = it; prefs.edit().putBoolean("haptic", it).apply() })
+                        }
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Text("Düwme sesi")
+                            Switch(checked = sound, onCheckedChange = { sound = it; prefs.edit().putBoolean("sound", it).apply() })
+                        }
                         OutlinedTextField(
                             value = text,
                             onValueChange = { text = it },
