@@ -32,7 +32,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.ToggleOn
 import androidx.compose.material.icons.outlined.Vibration
-import androidx.compose.material.icons.outlined.Palette as PaletteIcon
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -207,7 +207,7 @@ private fun ThemeCard(name: String, p: Palette, selected: Boolean, modifier: Mod
             Modifier.fillMaxWidth().background(Color(0xFF211815)).padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(PaletteIcon, null, tint = Sub, modifier = Modifier.size(16.dp))
+            Icon(Icons.Outlined.Palette, null, tint = Sub, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text(name, color = Title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             if (selected) Icon(Icons.Outlined.CheckCircle, null, tint = Peach, modifier = Modifier.size(18.dp))
