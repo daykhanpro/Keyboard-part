@@ -26,11 +26,13 @@ File(gen, "AndroidManifest.xml").writeText(
 
 File(gen, "res/drawable").mkdirs()
 File(gen, "res/drawable/ic_launcher.xml").writeText(
-    """<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="48" android:viewportHeight="48">
-<path android:fillColor="#EC9468" android:pathData="M12,2h24a10,10 0,0 1,10 10v24a10,10 0,0 1,-10 10h-24a10,10 0,0 1,-10 -10v-24a10,10 0,0 1,10 -10z"/>
-<path android:fillColor="#FFF1EA" android:pathData="M11,15h26v18h-26z"/>
-<path android:fillColor="#5A2305" android:pathData="M14,18h3v3h-3zM19,18h3v3h-3zM24,18h3v3h-3zM29,18h3v3h-3zM14,23h3v3h-3zM19,23h3v3h-3zM24,23h3v3h-3zM29,23h3v3h-3zM17,28h14v2.5h-14z"/>
-</vector>"""
+    """<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+<background android:drawable="@drawable/ic_bg"/>
+<foreground android:drawable="@drawable/ic_fg"/>
+</adaptive-icon>"""
+)
+File(gen, "res/drawable/ic_bg.xml").writeText(
+    """<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#EC9468"/></shape>"""
 )
 
 android {
@@ -63,7 +65,7 @@ android {
     }
     sourceSets.getByName("main") {
         manifest.srcFile(File(gen, "AndroidManifest.xml"))
-        res.srcDirs(File(gen, "res"))
+        res.srcDirs(File(gen, "res"), "res")
         java.srcDir("src")
     }
     buildFeatures { compose = true }
