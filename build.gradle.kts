@@ -8,12 +8,12 @@ plugins {
 val gen = layout.buildDirectory.dir("gen").get().asFile
 File(gen, "res/xml").mkdirs()
 File(gen, "res/xml/method.xml").writeText(
-    """<input-method xmlns:android="http://schemas.android.com/apk/res/android" android:settingsActivity="com.partsez.keyboard.MainActivity"/>"""
+    """<input-method xmlns:android="http://schemas.android.com/apk/res/android" android:settingsActivity="com.keyboard.tkm.MainActivity"/>"""
 )
 File(gen, "AndroidManifest.xml").writeText(
     """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-<application android:label="Partsez Keyboard" android:theme="@android:style/Theme.DeviceDefault.DayNight">
-<activity android:name=".MainActivity" android:exported="true">
+<application android:label="TKM Keyboard" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+<activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity>
 <service android:name=".Keyboard" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
@@ -24,11 +24,20 @@ File(gen, "AndroidManifest.xml").writeText(
 </manifest>"""
 )
 
+File(gen, "res/drawable").mkdirs()
+File(gen, "res/drawable/ic_launcher.xml").writeText(
+    """<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="48" android:viewportHeight="48">
+<path android:fillColor="#EC9468" android:pathData="M12,2h24a10,10 0,0 1,10 10v24a10,10 0,0 1,-10 10h-24a10,10 0,0 1,-10 -10v-24a10,10 0,0 1,10 -10z"/>
+<path android:fillColor="#FFF1EA" android:pathData="M11,15h26v18h-26z"/>
+<path android:fillColor="#5A2305" android:pathData="M14,18h3v3h-3zM19,18h3v3h-3zM24,18h3v3h-3zM29,18h3v3h-3zM14,23h3v3h-3zM19,23h3v3h-3zM24,23h3v3h-3zM29,23h3v3h-3zM17,28h14v2.5h-14z"/>
+</vector>"""
+)
+
 android {
-    namespace = "com.partsez.keyboard"
+    namespace = "com.keyboard.tkm"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.partsez.keyboard"
+        applicationId = "com.keyboard.tkm"
         minSdk = 29
         targetSdk = 36
         versionCode = 1
@@ -60,6 +69,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.09.00"))
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.emoji2:emoji2-emojipicker:1.6.0")
 }
