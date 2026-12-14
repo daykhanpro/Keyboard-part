@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
@@ -67,10 +69,10 @@ private val kaomoji = listOf(
     listOf("^_^", "-_-", "T_T", "o_O"), listOf("(^o^)", "(>_<)", "(*^^*)", "¯\\_(ツ)_/¯")
 )
 
-private class Alt(val items: List<String>, val sel: Int, val reversed: Boolean)
+private class Alt(val items: List<String>, val sel: Int, val cols: Int, val x: Float, val top: Float)
 private val variants = mapOf(
     'a' to "äáàâãåā", 'c' to "çćč", 'd' to "ďđ", 'e' to "äéèêëēě", 'g' to "ğ", 'i' to "íìîïīı",
-    'l' to "łľ", 'n' to "ňñń", 'o' to "öóòôõøō", 'r' to "ř", 's' to "şšś", 't' to "ťţ",
+    'l' to "łľ", 'n' to "ŋňŉņñń", 'o' to "öóòôõøō", 'r' to "ř", 's' to "şšś", 't' to "ťţ",
     'u' to "üũúùûūů", 'y' to "ýÿ", 'z' to "žźż", 'е' to "ё", 'ь' to "ъ"
 )
 
@@ -159,20 +161,11 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         val n = rows[0].length
         val round = RoundedCornerShape(7.dp)
 
+        Box {
         Column(Modifier.fillMaxWidth().background(p.bg).navigationBarsPadding().padding(horizontal = 2.dp)) {
             if (emoji) EmojiPanel(p) { emoji = false }
             else {
             Row(Modifier.fillMaxWidth().height(48.dp), Arrangement.SpaceAround, Alignment.CenterVertically) {
-                val a = popup
-                if (a != null) {
-                    val list = if (a.reversed) a.items.reversed() else a.items
-                    val chosen = if (a.reversed) a.items.lastIndex - a.sel else a.sel
-                    list.forEachIndexed { i, v ->
-                        Box(Modifier.weight(1f).height(44.dp).clip(round).background(if (i == chosen) p.special else p.key), Alignment.Center) {
-                            Text(v, color = p.text, fontSize = 22.sp)
-                        }
-                    }
-                } else {
                 Tool(GRID, p.text) { page = if (page == 0) 1 else 0; emoji = false }
                 Tool(STICKER, p.text) { emoji = !emoji }
                 Tool(CLIP, p.text) { paste() }
@@ -182,7 +175,6 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                 Tool(PAINT, p.text) {
                     theme = (theme + 1) % themes.size
                     prefs.edit().putInt("theme", theme).apply()
-                }
                 }
             }
 
@@ -227,7 +219,13 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                 }
                 val left = if (page == 2) "<" else ","
                 Key(1f, p.special, round, long = if (letters) { { emoji = true } } else null, onTap = { type(left) }) {
-                    if (letters) Text("☺", Modifier.align(Alignment.TopCenter), p.text, fontSize = 14.sp)
+                    if (letters) Canvas(Modifier.align(Alignment.TopCenter).padding(top = 5.dp).size(15.dp)) {
+                        val w = size.width
+                        drawCircle(p.text)
+                        drawCircle(p.special, w * 0.09f, Offset(w * 0.34f, w * 0.38f))
+                        drawCircle(p.special, w * 0.09f, Offset(w * 0.66f, w * 0.38f))
+                        drawArc(p.special, 20f, 140f, false, Offset(w * 0.25f, w * 0.25f), Size(w * 0.5f, w * 0.5f), style = Stroke(w * 0.1f, cap = StrokeCap.Round))
+                    }
                     Text(left, Modifier.align(if (letters) Alignment.BottomCenter else Alignment.Center), p.text, fontSize = 20.sp)
                 }
                 Key(1f, p.key, round, onTap = {
@@ -251,6 +249,8 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
             }
             }
             Spacer(Modifier.height(6.dp))
+        }
+        popup?.let { Variants(it, p) }
         }
     }
 
@@ -281,6 +281,36 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     @Composable
+    private fun BoxScope.Variants(a: Alt, p: Palette) {
+        Box(Modifier.matchParentSize().background(p.bg.copy(alpha = 0.55f)))
+        val rows = a.items.chunked(a.cols)
+        val width = 46.dp * a.cols + 16.dp
+        val height = 48.dp * rows.size + 16.dp
+        val screen = LocalView.current.width
+        Column(
+            Modifier.offset {
+                IntOffset(
+                    (a.x - width.toPx() / 2).roundToInt().coerceIn(0, maxOf(0, screen - width.roundToPx())),
+                    (a.top - height.toPx()).roundToInt().coerceAtLeast(0)
+                )
+            }.width(width).clip(RoundedCornerShape(30.dp)).background(p.key).padding(8.dp)
+        ) {
+            rows.forEachIndexed { r, line ->
+                Row {
+                    line.forEachIndexed { c, v ->
+                        val on = r * a.cols + c == a.sel
+                        Box(
+                            Modifier.size(46.dp, 48.dp).padding(horizontal = 1.dp, vertical = 2.dp)
+                                .clip(CircleShape).background(if (on) Color(0xFFFFB593) else Color.Transparent),
+                            Alignment.Center
+                        ) { Text(v, color = if (on) Color(0xFF5A1C00) else p.text, fontSize = 24.sp) }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
     private fun Tool(icon: String, color: Color, onClick: () -> Unit) {
         Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick), Alignment.Center) { Icon(icon, color) }
     }
@@ -306,9 +336,10 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         val pick by rememberUpdatedState(onPick)
         val show by rememberUpdatedState(onAlt)
         var center by remember { mutableFloatStateOf(0f) }
+        var top by remember { mutableFloatStateOf(0f) }
         Box(
             Modifier.weight(weight).height(52.dp)
-                .onGloballyPositioned { center = it.positionInRoot().x + it.size.width / 2 }
+                .onGloballyPositioned { center = it.positionInRoot().x + it.size.width / 2; top = it.positionInRoot().y }
                 .then(if (alts != null) Modifier.pointerInput(alts) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -316,17 +347,23 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                         val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() != null }
                         if (up == true) tap()
                         else if (up == null) {
-                            val reversed = center > view.width / 2
-                            var sel = 0
-                            show(Alt(alts, sel, reversed))
+                            val cols = if (alts.size <= 3) alts.size else if (alts.size <= 6) 3 else 4
+                            val first = alts.indexOfFirst { it == "ň" || it == "Ň" }.coerceAtLeast(0)
+                            // sag tarapdaky düwmelerde tertip tersine öwrülýär, ekrandan çykmaz ýaly
+                            val items = if (first == 0 && center > view.width / 2) alts.chunked(cols).flatMap { it.reversed() } else alts
+                            val start = items.indexOf(alts[first])
+                            var sel = start
+                            show(Alt(items, sel, cols, center, top))
                             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             while (true) {
                                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                val dx = change.position.x - down.position.x
-                                sel = ((if (reversed) -dx else dx) / 28.dp.toPx()).roundToInt().coerceIn(0, alts.lastIndex)
-                                show(Alt(alts, sel, reversed))
+                                val move = change.position - down.position
+                                val col = (start % cols + (move.x / 32.dp.toPx()).roundToInt()).coerceIn(0, cols - 1)
+                                val row = (start / cols + (move.y / 40.dp.toPx()).roundToInt()).coerceIn(0, (items.size - 1) / cols)
+                                sel = (row * cols + col).coerceAtMost(items.lastIndex)
+                                show(Alt(items, sel, cols, center, top))
                                 change.consume()
-                                if (!change.pressed) { pick(alts[sel]); break }
+                                if (!change.pressed) { pick(items[sel]); break }
                             }
                             show(null)
                         }
