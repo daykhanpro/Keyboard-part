@@ -3,13 +3,23 @@ package com.partsez.keyboard
 import android.content.ClipboardManager
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.emoji2.emojipicker.EmojiPickerView
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -46,12 +56,23 @@ import kotlinx.coroutines.launch
 
 private class Lang(val name: String, val rows: List<String>)
 private val langs = listOf(
-    Lang("TÜRKMEN", listOf("äwertyuiopň", "asdfghjklşö", "zýçžbnmü")),
     Lang("QWERTY", listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")),
+    Lang("TÜRKMEN", listOf("äwertyuiopň", "asdfghjklşö", "zýçžbnmü")),
     Lang("РУССКИЙ", listOf("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбюё"))
 )
-private val symbols = listOf("1234567890", "@#№$%&-+()", "*\"':;!?")
-private val emojis = listOf("😀😂🤣😊😍😘😎🤔", "😢😭😡😱😴🥳😇🙃", "👍👎👏🙏💪👌✌🤝", "❤💔🔥🎉🌹⭐✅❌")
+private val symbols = listOf("1234567890", "@#\$_&-+()/", "*\"':;!?")
+private val symbols2 = listOf("~`|•√π÷×§Δ", "£¢€¥^°={}\\", "%©®™✓[]")
+private val kaomoji = listOf(
+    listOf(":-)", ":-(", ";-)", ":-D"), listOf(":-P", ":-O", ":'(", "<3"),
+    listOf("^_^", "-_-", "T_T", "o_O"), listOf("(^o^)", "(>_<)", "(*^^*)", "¯\\_(ツ)_/¯")
+)
+
+private class Alt(val items: List<String>, val sel: Int, val reversed: Boolean)
+private val variants = mapOf(
+    'a' to "äáàâãåā", 'c' to "çćč", 'd' to "ďđ", 'e' to "äéèêëēě", 'g' to "ğ", 'i' to "íìîïīı",
+    'l' to "łľ", 'n' to "ňñń", 'o' to "öóòôõøō", 'r' to "ř", 's' to "şšś", 't' to "ťţ",
+    'u' to "üũúùûūů", 'y' to "ýÿ", 'z' to "žźż", 'е' to "ё", 'ь' to "ъ"
+)
 
 private class Palette(val bg: Color, val key: Color, val special: Color, val text: Color)
 private val themes = listOf(
@@ -130,16 +151,29 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         var theme by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
         var lang by remember { mutableIntStateOf(0) }
         var shift by remember { mutableStateOf(false) }
-        var sym by remember { mutableStateOf(false) }
+        var page by remember { mutableIntStateOf(0) } // 0 harplar, 1 ?123, 2 =\<, 3 1234
         var emoji by remember { mutableStateOf(false) }
+        var popup by remember { mutableStateOf<Alt?>(null) }
         val p = themes[theme]
-        val rows = if (sym) symbols else langs[lang].rows
+        val rows = when (page) { 1 -> symbols; 2 -> symbols2; else -> langs[lang].rows }
         val n = rows[0].length
-        val round = RoundedCornerShape(8.dp)
+        val round = RoundedCornerShape(7.dp)
 
-        Column(Modifier.fillMaxWidth().background(p.bg).navigationBarsPadding().padding(horizontal = 3.dp)) {
+        Column(Modifier.fillMaxWidth().background(p.bg).navigationBarsPadding().padding(horizontal = 2.dp)) {
+            if (emoji) EmojiPanel(p) { emoji = false }
+            else {
             Row(Modifier.fillMaxWidth().height(48.dp), Arrangement.SpaceAround, Alignment.CenterVertically) {
-                Tool(GRID, p.text) { sym = !sym; emoji = false }
+                val a = popup
+                if (a != null) {
+                    val list = if (a.reversed) a.items.reversed() else a.items
+                    val chosen = if (a.reversed) a.items.lastIndex - a.sel else a.sel
+                    list.forEachIndexed { i, v ->
+                        Box(Modifier.weight(1f).height(44.dp).clip(round).background(if (i == chosen) p.special else p.key), Alignment.Center) {
+                            Text(v, color = p.text, fontSize = 22.sp)
+                        }
+                    }
+                } else {
+                Tool(GRID, p.text) { page = if (page == 0) 1 else 0; emoji = false }
                 Tool(STICKER, p.text) { emoji = !emoji }
                 Tool(CLIP, p.text) { paste() }
                 Tool(GEAR, p.text) {
@@ -149,26 +183,34 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                     theme = (theme + 1) % themes.size
                     prefs.edit().putInt("theme", theme).apply()
                 }
+                }
             }
 
-            if (emoji) {
-                emojis.forEach { line ->
-                    Row {
-                        line.codePoints().toArray().forEach { code ->
-                            val s = String(Character.toChars(code))
-                            Key(1f, p.bg, round, onTap = { type(s) }) { Text(s, fontSize = 26.sp) }
-                        }
-                    }
+            if (page == 3) listOf("123-+", "456/=", "789*").forEachIndexed { i, row ->
+                Row {
+                    row.forEach { c -> Key(1f, p.key, round, onTap = { type("$c") }) { Text("$c", color = p.text, fontSize = 23.sp) } }
+                    if (i == 2) Key(1f, p.special, round, repeat = true, onTap = { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }) { Icon(DEL, p.text) }
                 }
             } else rows.forEachIndexed { i, row ->
                 val side = maxOf((n - row.length) / 2f, if (i == 2) 1f else 0f)
                 Row {
-                    if (i == 2) Key(side, p.special, round, onTap = { shift = !shift }) { Icon(SHIFT, p.text, shift) }
+                    if (i == 2) Key(side, p.special, round, onTap = { if (page == 0) shift = !shift else page = 3 - page }) {
+                        if (page == 0) Icon(SHIFT, p.text, shift)
+                        else Text(if (page == 1) "=\\<" else "?123", color = p.text, fontSize = 16.sp)
+                    }
                     else if (side > 0f) Spacer(Modifier.weight(side))
                     row.forEachIndexed { x, c ->
-                        val s = if (shift && !sym) c.uppercase() else "$c"
-                        val digit = if (i == 0 && !sym && x < 10) "${(x + 1) % 10}" else null
-                        Key(1f, p.key, round, long = digit?.let { d -> { type(d) } }, onTap = { type(s); shift = false }) {
+                        val s = if (shift && page == 0) c.uppercase() else "$c"
+                        val digit = if (i == 0 && page == 0 && x < 10) "${(x + 1) % 10}" else null
+                        var extra = variants[c].orEmpty().map { if (shift) it.uppercase() else "$it" }
+                        if (digit != null) extra = if (c in "euioy") extra + digit else listOf(digit) + extra
+                        Key(
+                            1f, p.key, round,
+                            alts = extra.ifEmpty { null },
+                            onAlt = { popup = it },
+                            onPick = { type(it); shift = false },
+                            onTap = { type(s); shift = false }
+                        ) {
                             if (digit != null) Text(digit, Modifier.align(Alignment.TopEnd).padding(end = 3.dp), p.text, fontSize = 10.sp)
                             Text(s, color = p.text, fontSize = 23.sp)
                         }
@@ -179,19 +221,62 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
             }
 
             Row {
-                Key(1.6f, p.special, CircleShape, onTap = { sym = !sym && !emoji; emoji = false }) {
-                    Text(if (sym || emoji) "ABC" else "?123", color = p.text, fontSize = 16.sp)
+                val letters = page == 0 && !emoji
+                Key(1.6f, p.special, CircleShape, onTap = { page = if (letters) 1 else 0; emoji = false }) {
+                    Text(if (letters) "?123" else "ABC", color = p.text, fontSize = 16.sp)
                 }
-                Key(1f, p.special, round, long = { emoji = true }, onTap = { type(",") }) {
-                    Text("☺", Modifier.align(Alignment.TopCenter), p.text, fontSize = 14.sp)
-                    Text(",", Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), p.text, fontSize = 20.sp)
+                val left = if (page == 2) "<" else ","
+                Key(1f, p.special, round, long = if (letters) { { emoji = true } } else null, onTap = { type(left) }) {
+                    if (letters) Text("☺", Modifier.align(Alignment.TopCenter), p.text, fontSize = 14.sp)
+                    Text(left, Modifier.align(if (letters) Alignment.BottomCenter else Alignment.Center), p.text, fontSize = 20.sp)
                 }
-                Key(1f, p.key, round, onTap = { lang = (lang + 1) % langs.size; sym = false; emoji = false }) { Icon(GLOBE, p.text) }
-                Key(4.2f, p.key, round, onTap = { type(" ") }) { Text(langs[lang].name, color = p.text, fontSize = 14.sp) }
-                Key(1f, p.special, round, onTap = { type(".") }) { Text(".", color = p.text, fontSize = 23.sp) }
+                Key(1f, p.key, round, onTap = {
+                    emoji = false
+                    when {
+                        letters -> lang = (lang + 1) % langs.size
+                        page == 3 -> page = 1
+                        else -> page = 3
+                    }
+                }) {
+                    if (letters) Icon(GLOBE, p.text)
+                    else Text(if (page == 3) "?123" else "12\n34", color = p.text, fontSize = 12.sp, lineHeight = 13.sp)
+                }
+                val space = if (page == 3) "0" else " "
+                Key(4.2f, p.key, round, onTap = { type(space) }) {
+                    Text(if (page == 3) "0" else langs[lang].name, color = p.text, fontSize = if (page == 3) 23.sp else 14.sp)
+                }
+                val right = if (page == 2) ">" else "."
+                Key(1f, p.special, round, onTap = { type(right) }) { Text(right, color = p.text, fontSize = 23.sp) }
                 Key(1.6f, p.special, CircleShape, onTap = { sendKeyChar('\n') }) { Icon(ENTER, p.text) }
             }
+            }
             Spacer(Modifier.height(6.dp))
+        }
+    }
+
+    @Composable
+    private fun EmojiPanel(p: Palette, onAbc: () -> Unit) {
+        var faces by remember { mutableStateOf(false) }
+        val round = RoundedCornerShape(7.dp)
+        val height = Modifier.fillMaxWidth().height(264.dp)
+        if (faces) Column(height, Arrangement.Center) {
+            kaomoji.forEach { line ->
+                Row { line.forEach { k -> Key(1f, p.key, round, onTap = { type(k) }) { Text(k, color = p.text, fontSize = 16.sp, maxLines = 1) } } }
+            }
+        } else AndroidView(
+            factory = { context ->
+                EmojiPickerView(ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault)).apply {
+                    emojiGridColumns = 8
+                    setOnEmojiPickedListener { type(it.emoji) }
+                }
+            },
+            modifier = height
+        )
+        Row {
+            Key(1.4f, p.bg, CircleShape, onTap = onAbc) { Text("ABC", color = p.text, fontSize = 16.sp) }
+            Key(1.6f, if (faces) p.key else p.special, CircleShape, onTap = { faces = false }) { Text("☺", color = p.text, fontSize = 22.sp) }
+            Key(1.6f, if (faces) p.special else p.key, CircleShape, onTap = { faces = true }) { Text(":-)", color = p.text, fontSize = 16.sp) }
+            Key(1.4f, p.bg, CircleShape, repeat = true, onTap = { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }) { Icon(DEL, p.text) }
         }
     }
 
@@ -207,6 +292,9 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         shape: Shape,
         repeat: Boolean = false,
         long: (() -> Unit)? = null,
+        alts: List<String>? = null,
+        onAlt: (Alt?) -> Unit = {},
+        onPick: (String) -> Unit = {},
         onTap: () -> Unit,
         content: @Composable BoxScope.() -> Unit
     ) {
@@ -215,10 +303,35 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         val view = LocalView.current
         val scope = rememberCoroutineScope()
         val hasLong = long != null
+        val pick by rememberUpdatedState(onPick)
+        val show by rememberUpdatedState(onAlt)
+        var center by remember { mutableFloatStateOf(0f) }
         Box(
-            Modifier.weight(weight).height(56.dp).padding(horizontal = 3.dp, vertical = 4.dp)
-                .clip(shape).background(color)
-                .pointerInput(repeat, hasLong) {
+            Modifier.weight(weight).height(52.dp)
+                .onGloballyPositioned { center = it.positionInRoot().x + it.size.width / 2 }
+                .then(if (alts != null) Modifier.pointerInput(alts) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() != null }
+                        if (up == true) tap()
+                        else if (up == null) {
+                            val reversed = center > view.width / 2
+                            var sel = 0
+                            show(Alt(alts, sel, reversed))
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                val dx = change.position.x - down.position.x
+                                sel = ((if (reversed) -dx else dx) / 28.dp.toPx()).roundToInt().coerceIn(0, alts.lastIndex)
+                                show(Alt(alts, sel, reversed))
+                                change.consume()
+                                if (!change.pressed) { pick(alts[sel]); break }
+                            }
+                            show(null)
+                        }
+                    }
+                } else Modifier.pointerInput(repeat, hasLong) {
                     detectTapGestures(
                         onPress = {
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -235,7 +348,11 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                         onTap = if (hasLong) { _ -> tap() } else null,
                         onLongPress = if (hasLong) { _ -> hold?.invoke() } else null
                     )
-                },
+                })
+                // padding pointerInput-den soň: düwmeleriň arasyndaky boşluga basylsa-da ýazýar
+                .padding(horizontal = 2.dp, vertical = 5.dp)
+                .clip(shape).background(color)
+                .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
             Alignment.Center,
             content = content
         )
