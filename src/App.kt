@@ -13,6 +13,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -32,6 +36,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 var text by remember { mutableStateOf("") }
+                val focus = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
+                val scope = rememberCoroutineScope()
                 Surface(Modifier.fillMaxSize()) {
                     Column(
                         Modifier.safeDrawingPadding().padding(16.dp),
@@ -43,7 +50,15 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("1. Klawiaturany işjeňleşdir") }
                         Button(
-                            onClick = { getSystemService(InputMethodManager::class.java).showInputMethodPicker() },
+                            onClick = {
+                                // ilki klawiaturany ýapýarys, sanawa ýer köp galsyn
+                                keyboard?.hide()
+                                focus.clearFocus()
+                                scope.launch {
+                                    delay(400)
+                                    getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("2. Klawiaturany saýla") }
                         OutlinedTextField(
