@@ -44,12 +44,21 @@ android {
         versionName = "1.0"
         ndk { abiFilters += "arm64-v8a" }
     }
+    signingConfigs {
+        create("release") {
+            // hemişelik açar: GitHub Secrets-den gelýär
+            storeFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = "tkm"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     sourceSets.getByName("main") {
