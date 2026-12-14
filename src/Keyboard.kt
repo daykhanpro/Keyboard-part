@@ -3,6 +3,7 @@ package com.keyboard.tkm
 import android.content.ClipboardManager
 import android.media.AudioManager
 import android.os.Build
+import android.text.InputType
 import kotlin.math.abs
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
@@ -188,6 +189,9 @@ private const val SHIFT = "M12,3L3,12h5v8h8v-8h5z"
 private const val DEL = "M8,5h14v14H8l-6,-7z M11,9l6,6 M17,9l-6,6"
 private const val GLOBE = "M3,12a9,9 0,1 0,18 0a9,9 0,1 0,-18 0 M3,12h18 M12,3c-5,5 -5,13 0,18c5,-5 5,-13 0,-18"
 private const val ENTER = "M20,6v7H5 M9,9l-4,4l4,4"
+private const val ENTER_SEARCH = "M4,11a7,7 0,1 0,14 0a7,7 0,1 0,-14 0 M16,16l5,5"
+private const val ENTER_GO = "M4,12h16 M14,6l6,6l-6,6"
+private const val ENTER_DONE = "M5,13l4,4L19,7"
 
 @Composable
 private fun Icon(data: String, color: Color, fill: Boolean = false) {
@@ -222,10 +226,82 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
     // app-da saýlanan tema klawiatura açylanda täzelenýär
     private val themeState = mutableIntStateOf(0)
 
+    // meýdanyň görnüşine görä klawiatura özüni sazlaýar
+    private val startTick = mutableIntStateOf(0)   // täze meýdana geçilende artýar
+    private val capsTick = mutableIntStateOf(0)    // kursor/tekst üýtgände artýar
+    private val kind = mutableIntStateOf(0)        // 0 tekst, 1 san/sene, 2 telefon
+    private val leftKey = mutableStateOf(",")      // e-poçtada "@", salgyda "/"
+    private val secure = mutableStateOf(false)     // parol: basylan harp ulaldylyp görkezilmeýär
+    private val enterKind = mutableIntStateOf(0)   // 0 täze setir, 1 gözleg, 2 indiki/iber/git, 3 taýýar
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         themeState.intValue = prefs.getInt("theme", 0)
         registry.currentState = Lifecycle.State.RESUMED
+
+        val t = info?.inputType ?: 0
+        val cls = t and InputType.TYPE_MASK_CLASS
+        val v = t and InputType.TYPE_MASK_VARIATION
+        kind.intValue = when (cls) {
+            InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_DATETIME -> 1
+            InputType.TYPE_CLASS_PHONE -> 2
+            else -> 0
+        }
+        leftKey.value = when {
+            cls != InputType.TYPE_CLASS_TEXT -> ","
+            v == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                v == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> "@"
+            v == InputType.TYPE_TEXT_VARIATION_URI -> "/"
+            else -> ","
+        }
+        secure.value = when (cls) {
+            InputType.TYPE_CLASS_TEXT -> v == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                v == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> v == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+        val opts = info?.imeOptions ?: 0
+        val noAction = (opts and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+        enterKind.intValue = if (noAction) 0 else when (opts and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_SEARCH -> 1
+            EditorInfo.IME_ACTION_NEXT, EditorInfo.IME_ACTION_SEND,
+            EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_PREVIOUS -> 2
+            EditorInfo.IME_ACTION_DONE -> 3
+            else -> 0
+        }
+        if (!restarting) startTick.intValue++
+        capsTick.intValue++
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        capsTick.intValue++
+    }
+
+    // sözlemiň başynda (ýa-da programmanyň soran ýerinde) Shift awtomatiki açylsyn
+    private fun wantsCap(): Boolean {
+        val t = currentInputEditorInfo?.inputType ?: return false
+        if ((t and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false
+        val mode = currentInputConnection?.getCursorCapsMode(t) ?: return false
+        return mode != 0
+    }
+
+    // Enter: meýdanyň hereketini (gözleg, iber, git, indiki, taýýar) ýerine ýetirýär, ýogsam täze setir
+    private fun enter() {
+        val ic = currentInputConnection ?: return
+        val ei = currentInputEditorInfo
+        if (ei != null && (ei.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0) {
+            if (ei.actionLabel != null) { ic.performEditorAction(ei.actionId); return }
+            val a = ei.imeOptions and EditorInfo.IME_MASK_ACTION
+            if (a != EditorInfo.IME_ACTION_NONE && a != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                ic.performEditorAction(a); return
+            }
+        }
+        sendKeyChar('\n')
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -273,6 +349,16 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
         var popup by remember { mutableStateOf<Alt?>(null) }
         var preview by remember { mutableStateOf<Preview?>(null) }
         LaunchedEffect(page, emoji, lang) { preview = null }
+        val startId = startTick.intValue
+        val capsId = capsTick.intValue
+        // täze meýdana geçilende: sahypany, Shift-i we emoji panelini täzeden sazla
+        LaunchedEffect(startId) {
+            caps = false; emoji = false; popup = null
+            page = when (kind.intValue) { 1 -> 3; 2 -> 1; else -> 0 }
+            shift = page == 0 && wantsCap()
+        }
+        // ýazylanda, öçürilende ýa-da kursor süýşende awtomatik uly harp
+        LaunchedEffect(capsId, page) { if (page == 0 && !caps) shift = wantsCap() }
         val tp = themes[theme]
         val cBg by animateColorAsState(tp.bg, tween(350), label = "tBg")
         val cKey by animateColorAsState(tp.key, tween(350), label = "tKey")
@@ -361,7 +447,7 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                             1f, p.key, round,
                             alts = extra.ifEmpty { null },
                             preview = s,
-                            onPreview = { preview = it },
+                            onPreview = { if (!secure.value) preview = it },
                             onPreviewEnd = { if (preview === it) preview = null },
                             onAlt = { popup = it },
                             onPick = { type(it); shift = caps },
@@ -392,16 +478,17 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                 Key(1.6f, p.special, CircleShape, haptic = H_SPECIAL, onTap = { page = if (letters) 1 else 0; emoji = false }) {
                     Crossfade(targetState = letters, animationSpec = tween(150), label = "abc") { l -> Text(if (l) "?123" else "ABC", color = p.text, fontSize = 16.sp) }
                 }
-                val left = if (page == 2) "<" else ","
-                Key(1f, p.special, round, long = if (letters) { { emoji = true } } else null, onTap = { type(left) }) {
-                    if (letters) Canvas(Modifier.align(Alignment.TopCenter).padding(top = 5.dp).size(15.dp)) {
+                val left = when (page) { 2 -> "<"; 0 -> leftKey.value; else -> "," }
+                val emojiKey = letters && left == ","
+                Key(1f, p.special, round, long = if (emojiKey) { { emoji = true } } else null, onTap = { type(left) }) {
+                    if (emojiKey) Canvas(Modifier.align(Alignment.TopCenter).padding(top = 5.dp).size(15.dp)) {
                         val w = size.width
                         drawCircle(p.text)
                         drawCircle(p.special, w * 0.09f, Offset(w * 0.34f, w * 0.38f))
                         drawCircle(p.special, w * 0.09f, Offset(w * 0.66f, w * 0.38f))
                         drawArc(p.special, 20f, 140f, false, Offset(w * 0.25f, w * 0.25f), Size(w * 0.5f, w * 0.5f), style = Stroke(w * 0.1f, cap = StrokeCap.Round))
                     }
-                    Text(left, Modifier.align(if (letters) Alignment.BottomCenter else Alignment.Center), p.text, fontSize = 20.sp)
+                    Text(left, Modifier.align(if (emojiKey) Alignment.BottomCenter else Alignment.Center), p.text, fontSize = 20.sp)
                 }
                 Key(1f, p.key, round, haptic = H_SPECIAL, onTap = {
                     emoji = false
@@ -430,7 +517,9 @@ class Keyboard : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
                 }
                 val right = if (page == 2) ">" else "."
                 Key(1f, p.special, round, onTap = { type(right) }) { Text(right, color = p.text, fontSize = 23.sp) }
-                Key(1.6f, p.special, CircleShape, haptic = H_OK, sound = AudioManager.FX_KEYPRESS_RETURN, onTap = { sendKeyChar('\n') }) { Icon(ENTER, p.text) }
+                Key(1.6f, p.special, CircleShape, haptic = H_OK, sound = AudioManager.FX_KEYPRESS_RETURN, onTap = { enter() }) {
+                    Icon(when (enterKind.intValue) { 1 -> ENTER_SEARCH; 2 -> ENTER_GO; 3 -> ENTER_DONE; else -> ENTER }, p.text)
+                }
             }
             }
             }
