@@ -29,6 +29,11 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.ToggleOn
 import androidx.compose.material.icons.outlined.Vibration
@@ -73,6 +78,10 @@ internal fun SettingsScreen(
     var haptic by remember { mutableStateOf(prefs.getBoolean("haptic", true)) }
     var sound by remember { mutableStateOf(prefs.getBoolean("sound", false)) }
     var theme by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
+    var keyH by remember { mutableIntStateOf(prefs.getInt("keyh", 52).coerceIn(40, 64)) }
+    var hand by remember { mutableIntStateOf(prefs.getInt("hand", 0).coerceIn(0, 2)) }
+    var mask by remember { mutableIntStateOf(prefs.getInt("langs", 7)) }
+    var vib by remember { mutableIntStateOf(prefs.getInt("vib", 0).coerceIn(0, 3)) }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(
@@ -106,6 +115,48 @@ internal fun SettingsScreen(
                     Switch(sound, { sound = it; prefs.edit().putBoolean("sound", it).apply() })
                 }
             }
+            Section("Ýazmak") {
+                PrefSwitch(prefs, "autocap", true, "Awtomatiki uly harp", "Sözlemiň başynda Shift awtomatiki açylýar")
+                Line()
+                PrefSwitch(prefs, "dblspace", true, "Iki gezek boşluk = nokat", "Boşluga iki gezek basylanda \". \" goýulýar")
+                Line()
+                PrefSwitch(prefs, "popup", true, "Harp önizlemesi", "Basylan harp ýokarda ulaldylyp görkezilýär")
+                Line()
+                PrefSwitch(prefs, "autotheme", false, "Awto tema", "Ulgam ýagty bolsa \"Ak\", dark bolsa saýlanan tema")
+            }
+            Section("Titreme güýji") {
+                listOf("Ulgam adaty", "Gowşak", "Orta", "Güýçli").forEachIndexed { i, n ->
+                    if (i > 0) Line()
+                    SettingRow(Icons.Outlined.Vibration, n, null, onClick = { vib = i; prefs.edit().putInt("vib", i).apply() }) {
+                        RadioButton(vib == i, null)
+                    }
+                }
+            }
+            Section("Ululyk we el") {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text("Düwme beýikligi: $keyH dp", color = Title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Slider(keyH.toFloat(), { keyH = it.roundToInt() }, valueRange = 40f..64f, steps = 11,
+                        onValueChangeFinished = { prefs.edit().putInt("keyh", keyH).apply() })
+                }
+                listOf("Adaty" to "Klawiatura doly giňlikde", "Çep el" to "Klawiatura çepe süýşýär", "Sag el" to "Klawiatura saga süýşýär")
+                    .forEachIndexed { i, (n, sub) ->
+                        Line()
+                        SettingRow(Icons.Outlined.TouchApp, n, sub, onClick = { hand = i; prefs.edit().putInt("hand", i).apply() }) {
+                            RadioButton(hand == i, null)
+                        }
+                    }
+            }
+            Section("Diller") {
+                langTitles.forEachIndexed { i, name ->
+                    if (i > 0) Line()
+                    SettingRow(Icons.Outlined.Language, name, "Globe düwmesi bilen çalyşylýar") {
+                        Switch(mask and (1 shl i) != 0, { on ->
+                            val nm = if (on) mask or (1 shl i) else mask and (1 shl i).inv()
+                            if (nm != 0) { mask = nm; prefs.edit().putInt("langs", nm).apply() }
+                        })
+                    }
+                }
+            }
             Section("Klawiatura temalary") {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     themes.indices.chunked(2).forEach { pair ->
@@ -125,6 +176,14 @@ internal fun SettingsScreen(
                 SettingRow(Icons.Outlined.Info, "TKM Keyboard", "Versiýa 1.0") {}
             }
         }
+    }
+}
+
+@Composable
+private fun PrefSwitch(prefs: SharedPreferences, key: String, def: Boolean, title: String, sub: String) {
+    var on by remember { mutableStateOf(prefs.getBoolean(key, def)) }
+    SettingRow(Icons.Outlined.Keyboard, title, sub) {
+        Switch(on, { on = it; prefs.edit().putBoolean(key, it).apply() })
     }
 }
 
