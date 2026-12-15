@@ -8,10 +8,15 @@ plugins {
 val gen = layout.buildDirectory.dir("gen").get().asFile
 File(gen, "res/xml").mkdirs()
 File(gen, "res/xml/method.xml").writeText(
-    """<input-method xmlns:android="http://schemas.android.com/apk/res/android" android:settingsActivity="com.keyboard.tkm.MainActivity"/>"""
+    """<input-method xmlns:android="http://schemas.android.com/apk/res/android" android:settingsActivity="com.keyboard.tkm.MainActivity">
+<subtype android:label="Türkmen" android:imeSubtypeLocale="tk" android:imeSubtypeMode="keyboard"/>
+<subtype android:label="English" android:imeSubtypeLocale="en_US" android:imeSubtypeMode="keyboard"/>
+<subtype android:label="Русский" android:imeSubtypeLocale="ru" android:imeSubtypeMode="keyboard"/>
+</input-method>"""
 )
 File(gen, "AndroidManifest.xml").writeText(
     """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<uses-permission android:name="android.permission.VIBRATE"/>
 <application android:label="TKM Keyboard" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
