@@ -1,7 +1,15 @@
 name: APK
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+# täze push gelende öňki başlanan build ýatyrylýar
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
+    # diňe commit habarynda [build] bolsa ýa-da el bilen Run workflow basylsa
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
